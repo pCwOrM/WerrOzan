@@ -1816,9 +1816,9 @@ pub async fn demo_named_file(
     Ok(resp)
 }
 
-// ---------- Per-User Media Library (Max 30 Main Songs; 100 for WerrOzan System User) ----------
+// ---------- Per-User Media Library (Max 40 Main Songs; 100 for WerrOzan System User) ----------
 
-pub const MAX_USER_SONGS: usize = 30;
+pub const MAX_USER_SONGS: usize = 40;
 pub const MAX_SYSTEM_USER_SONGS: usize = 100;
 pub const MAX_PARTNER_SONGS: usize = 1000;
 
