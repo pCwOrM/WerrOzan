@@ -522,16 +522,17 @@ body.has-sticky-player .grecaptcha-badge { bottom: 112px !important; z-index: 85
   box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.5);
 }
 .sp-inner {
-  max-width: 1180px; margin: 0 auto; display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  max-width: 1180px; margin: 0 auto; display: flex; align-items: center; gap: 12px; flex-wrap: nowrap;
 }
-.sp-track { display: flex; align-items: center; gap: 10px; min-width: 180px; flex: 1; }
+.sp-track { display: flex; align-items: center; gap: 10px; min-width: 140px; flex: 1 1 0; }
 .sp-cover { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border); flex-shrink: 0; }
 .sp-meta { min-width: 0; }
 .sp-title { font-size: 0.88rem; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-author { font-size: 0.74rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-controls { display: flex; flex-direction: column; gap: 4px; flex: 1.5; min-width: 240px; }
+.sp-controls { display: flex; flex-direction: column; gap: 4px; flex: 1.4 1 200px; min-width: 200px; }
 .sp-buttons { display: flex; justify-content: center; align-items: center; gap: 10px; }
-.sp-btn { padding: 5px 10px; font-size: 0.85rem; border-radius: 999px; }
+.sp-btn { padding: 5px 10px; font-size: 0.85rem; border-radius: 999px; flex-shrink: 0; }
+.sp-close { flex-shrink: 0; }
 .sp-play { background: linear-gradient(135deg, #10b981, #0284c7); color: #050a12; border-color: transparent; padding: 5px 14px; }
 .sp-progress-wrap { display: flex; align-items: center; gap: 8px; }
 .sp-time { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; }
@@ -1067,7 +1068,7 @@ body.has-sticky-player .grecaptcha-badge { bottom: 112px !important; z-index: 85
     padding: 8px 12px;
     border-radius: 14px 14px 0 0;
   }
-  .sp-inner { gap: 6px; }
+  .sp-inner { gap: 6px; flex-wrap: wrap; }
   .sp-track { min-width: 0; flex: 1 1 0; order: 1; }
   .sp-cover { width: 38px; height: 38px; }
   .sp-volume-wrap { display: none; }

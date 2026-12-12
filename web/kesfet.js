@@ -466,6 +466,10 @@ async function checkAuthAndPlaylist() {
   try {
     const resp = await fetch(`${API_BASE}/v1/auth/me`, { headers: buildHeaders() });
     const data = await resp.json().catch(() => ({}));
+    if (resp.status === 401) {
+      localStorage.removeItem(LS_KEY);
+      return;
+    }
     if (resp.ok && data && (data.ok || data.role || data.email)) {
       state.isLoggedIn = true;
       const tab = $("tabPlaylist");
