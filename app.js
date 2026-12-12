@@ -1221,15 +1221,30 @@ async function testConnection() {
 
     appendLog(`Sunucu bağlantısı doğrulandı (Faz ${wz.phase}, Rol: ${me.role}, Koma: ${wz.koma_engine}, WerrOzan Engine reachable=${engineOk}).`);
   } catch (err) {
-    pill.textContent = "Bağlantı Hatası";
-    pill.className = "pill err";
+    const errMsg = String(err?.message || "");
+    if (/401|access key is missing or wrong|unauthorized/i.test(errMsg)) {
+      localStorage.removeItem(LS_KEY);
+      $("apiKey").value = "";
+      pill.textContent = "Anahtar Geçersiz";
+      pill.className = "pill warn";
+      $("btnLogout").style.display = "none";
+      if ($("memberInfoBox")) $("memberInfoBox").style.display = "none";
+      if ($("memberKeyActions")) $("memberKeyActions").style.display = "none";
+    } else {
+      pill.textContent = "Bağlantı Hatası";
+      pill.className = "pill err";
+    }
     $("adminCard").style.display = "none";
     if ($("wizardBanner")) $("wizardBanner").style.display = "none";
-    appendLog(`Bağlantı hatası: ${err.message}`);
+    appendLog(`Bağlantı hatası: ${errMsg}`);
   }
 }
 
 async function handleCevapWerr() {
+  if (!$("apiKey").value.trim()) {
+    appendLog("💬 Söz Werr (taslak) için lütfen önce API anahtarınızla giriş yapın.");
+    return;
+  }
   const btn = $("btnCevapWerr");
   const origLabel = btn.textContent;
   btn.disabled = true;
@@ -1426,6 +1441,10 @@ async function handleRenderSong(opts = {}) {
 }
 
 async function handleExportKomaMidi() {
+  if (!$("apiKey").value.trim()) {
+    appendLog("🎼 53-Koma MIDI indirmek için lütfen önce API anahtarınızla giriş yapın.");
+    return;
+  }
   try {
     const makam = $("makamSelect").value;
     const res = await apiFetch("/v1/werrozan/koma/score", {
