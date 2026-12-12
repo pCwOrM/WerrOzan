@@ -3597,7 +3597,7 @@ mod tests {
         // Public playlist sorting (likes_count DESC, created_at DESC), masking, paging, and toggle_song_like dedup
         let p1 = store.list_public_songs(1, 25, "popular", None, Some("anon:v1")).unwrap();
         assert_eq!(p1.total, MAX_USER_SONGS);
-        assert_eq!(p1.items[0].id, "song-21", "newest song should be first when all have 0 likes");
+        assert_eq!(p1.items[0].id, format!("song-{}", MAX_USER_SONGS + 1), "newest song should be first when all have 0 likes");
         assert!(!p1.items[0].author_name.contains('@'), "author_name must be masked: {}", p1.items[0].author_name);
 
         // Like song-2 and song-5 once; trying again toggles (removes) rather than double-counting
