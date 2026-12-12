@@ -82,6 +82,12 @@ const state = {
   shufflePool: [],
   shufflePoolQuery: "",
   shuffleFetching: null,
+  isLoggedIn: false,
+  viewMode: "discover",
+  playlist: null,
+  playlistItems: [],
+  playlistIds: new Set(),
+  playContext: "discover",
 };
 
 const audio = $("globalAudio");
@@ -172,7 +178,7 @@ function setPlayerMinimized(min) {
   if (pill) pill.style.display = playerMinimized ? "inline-flex" : "none";
 }
 
-function playSong(item, overrideUrl = null, variantLabel = null) {
+function playSong(item, overrideUrl = null, variantLabel = null, contextOverride = null) {
   const targetUrl = overrideUrl || item.audio_url;
   if (!targetUrl) return;
 
@@ -191,6 +197,16 @@ function playSong(item, overrideUrl = null, variantLabel = null) {
   audio.src = targetUrl;
   state.playingId = item.id;
   state.playingUrl = targetUrl;
+  state.playContext = contextOverride || (state.viewMode === "playlist" ? "playlist" : "discover");
+  const ctxPill = $("spContextPill");
+  if (ctxPill) {
+    if (state.playContext === "playlist") {
+      ctxPill.textContent = `📂 ${state.playlist?.name || "Listem"}`;
+      ctxPill.style.display = "inline-flex";
+    } else {
+      ctxPill.style.display = "none";
+    }
+  }
 
   const shownTitle = variantLabel ? `${item.title} (${variantLabel})` : (item.title || "İsimsiz Parça");
   $("spTitle").textContent = shownTitle;
@@ -268,17 +284,62 @@ async function fetchShufflePool() {
 }
 
 function findItemById(id) {
-  return state.items.find((x) => x.id === id) || state.shufflePool.find((x) => x.id === id) || null;
+  return (
+    state.items.find((x) => x.id === id) ||
+    state.shufflePool.find((x) => x.id === id) ||
+    state.playlistItems.find((x) => x.id === id) ||
+    null
+  );
 }
 
 async function playAdjacent(step) {
+  if (state.playContext === "playlist" && state.playlistItems.length > 0) {
+    const plist = state.playlistItems;
+    if (state.shuffle && plist.length > 1) {
+      if (step < 0 && state.shuffleHistory.length > 0) {
+        const prevEntry = state.shuffleHistory.pop();
+        const prevItem = typeof prevEntry === "string" ? findItemById(prevEntry) : prevEntry;
+        if (prevItem) {
+          playSong(prevItem, null, null, "playlist");
+          return;
+        }
+      }
+      if (state.playingId) {
+        state.shuffleVisited.add(state.playingId);
+        if (step > 0) {
+          const curItem = findItemById(state.playingId);
+          if (curItem) {
+            state.shuffleHistory.push(curItem);
+            if (state.shuffleHistory.length > 50) state.shuffleHistory.shift();
+          }
+        }
+      }
+      let pool = plist.filter((x) => x.id !== state.playingId && !state.shuffleVisited.has(x.id));
+      if (!pool.length) {
+        state.shuffleVisited.clear();
+        if (state.playingId) state.shuffleVisited.add(state.playingId);
+        pool = plist.filter((x) => x.id !== state.playingId);
+      }
+      const pick = pool[Math.floor(Math.random() * pool.length)] || plist[0];
+      if (pick) {
+        state.shuffleVisited.add(pick.id);
+        playSong(pick, null, null, "playlist");
+      }
+      return;
+    }
+    const idx = plist.findIndex((x) => x.id === state.playingId);
+    const nextIdx = idx < 0 ? 0 : (idx + step + plist.length) % plist.length;
+    playSong(plist[nextIdx], null, null, "playlist");
+    return;
+  }
+
   if (!state.items.length && !state.shufflePool.length) return;
   if (state.shuffle && state.total > 1) {
     if (step < 0 && state.shuffleHistory.length > 0) {
       const prevEntry = state.shuffleHistory.pop();
       const prevItem = typeof prevEntry === "string" ? findItemById(prevEntry) : prevEntry;
       if (prevItem) {
-        playSong(prevItem);
+        playSong(prevItem, null, null, "discover");
         return;
       }
     }
@@ -316,7 +377,7 @@ async function playAdjacent(step) {
       const pick = pool[Math.floor(Math.random() * pool.length)] || source[0];
       if (pick) {
         state.shuffleVisited.add(pick.id);
-        playSong(pick);
+        playSong(pick, null, null, "discover");
       }
       return;
     }
@@ -330,13 +391,13 @@ async function playAdjacent(step) {
     const pick = pool[Math.floor(Math.random() * pool.length)] || state.items[0];
     if (pick) {
       state.shuffleVisited.add(pick.id);
-      playSong(pick);
+      playSong(pick, null, null, "discover");
     }
     return;
   }
   const idx = state.items.findIndex((x) => x.id === state.playingId);
   const nextIdx = idx < 0 ? 0 : (idx + step + state.items.length) % state.items.length;
-  playSong(state.items[nextIdx]);
+  playSong(state.items[nextIdx], null, null, "discover");
 }
 
 async function handleLike(item, btnEl, countEl) {
@@ -368,10 +429,168 @@ async function handleLike(item, btnEl, countEl) {
   }
 }
 
+async function applyPlaylistState(data) {
+  state.playlist = data?.playlist || null;
+  state.playlistItems = Array.isArray(data?.items) ? data.items : [];
+  state.playlistIds = new Set(state.playlistItems.map((x) => x.id));
+  const plName = state.playlist?.name || "Listem";
+  const tab = $("tabPlaylist");
+  if (tab) tab.textContent = `📂 ${plName} (${state.playlistItems.length})`;
+  const nameInput = $("playlistNameInput");
+  if (nameInput) nameInput.value = plName;
+  const ctxPill = $("spContextPill");
+  if (ctxPill && state.playContext === "playlist") {
+    ctxPill.textContent = `📂 ${plName}`;
+  }
+}
+
+async function loadPlaylist() {
+  if (!state.isLoggedIn) return;
+  try {
+    const resp = await fetch(`${API_BASE}/v1/user/playlist`, { headers: buildHeaders() });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.ok) {
+      await applyPlaylistState(data);
+      if (state.viewMode === "playlist") {
+        renderList();
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function checkAuthAndPlaylist() {
+  const key = (localStorage.getItem(LS_KEY) || "").trim();
+  if (!key) return;
+  try {
+    const resp = await fetch(`${API_BASE}/v1/auth/me`, { headers: buildHeaders() });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.ok) {
+      state.isLoggedIn = true;
+      const tab = $("tabPlaylist");
+      if (tab) tab.style.display = "";
+      await loadPlaylist();
+      renderList();
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function toggleSongInPlaylist(item, btnEl) {
+  if (!state.isLoggedIn) return;
+  const inList = state.playlistIds.has(item.id);
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const url = inList
+      ? `${API_BASE}/v1/user/playlist/songs/${encodeURIComponent(item.id)}`
+      : `${API_BASE}/v1/user/playlist/songs`;
+    const resp = await fetch(url, {
+      method: inList ? "DELETE" : "POST",
+      headers: buildHeaders(inList ? {} : { "Content-Type": "application/json" }),
+      body: inList ? undefined : JSON.stringify({ song_id: item.id }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    await applyPlaylistState(data);
+    renderList();
+  } catch (err) {
+    showStatus(`Liste işlemi hatası: ${err.message}`, "err");
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+async function movePlaylistSong(index, delta) {
+  const target = index + delta;
+  if (target < 0 || target >= state.playlistItems.length) return;
+  const ids = state.playlistItems.map((x) => x.id);
+  const [moved] = ids.splice(index, 1);
+  ids.splice(target, 0, moved);
+  try {
+    const resp = await fetch(`${API_BASE}/v1/user/playlist`, {
+      method: "PUT",
+      headers: buildHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ song_ids: ids }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    await applyPlaylistState(data);
+    renderList();
+  } catch (err) {
+    showStatus(`Sıralama güncellenemedi: ${err.message}`, "err");
+  }
+}
+
+async function savePlaylistName() {
+  const name = ($("playlistNameInput")?.value || "").trim();
+  if (!name) return;
+  try {
+    const resp = await fetch(`${API_BASE}/v1/user/playlist`, {
+      method: "PUT",
+      headers: buildHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ name }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    await applyPlaylistState(data);
+    showStatus(`✓ Liste adı "${state.playlist?.name || name}" olarak kaydedildi.`, "ok");
+  } catch (err) {
+    showStatus(`Liste adı kaydedilemedi: ${err.message}`, "err");
+  }
+}
+
+async function clearPlaylist() {
+  if (!state.playlistItems.length && !state.playlist) return;
+  try {
+    const resp = await fetch(`${API_BASE}/v1/user/playlist`, {
+      method: "DELETE",
+      headers: buildHeaders(),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    await applyPlaylistState(data);
+    renderList();
+    showStatus("✓ Çalma listeniz temizlendi.", "ok");
+  } catch (err) {
+    showStatus(`Liste temizlenemedi: ${err.message}`, "err");
+  }
+}
+
+function setViewMode(mode) {
+  state.viewMode = mode === "playlist" ? "playlist" : "discover";
+  const isPl = state.viewMode === "playlist";
+  $("sortPopular")?.classList.toggle("active", !isPl && state.sort === "popular");
+  $("sortNewest")?.classList.toggle("active", !isPl && state.sort === "newest");
+  $("tabPlaylist")?.classList.toggle("active", isPl);
+  const plBar = $("playlistBar");
+  if (plBar) plBar.style.display = isPl ? "flex" : "none";
+  const searchRow = document.querySelector(".discover-search-row");
+  if (searchRow) searchRow.style.display = isPl ? "none" : "flex";
+  if (isPl) {
+    const pgBar = $("paginationBar");
+    if (pgBar) pgBar.style.display = "none";
+    renderList();
+  } else {
+    renderList();
+    renderPagination();
+  }
+}
+
 function renderList() {
   const listEl = $("discoverList");
   listEl.innerHTML = "";
-  if (!state.items.length) {
+  const isPl = state.viewMode === "playlist";
+  const activeItems = isPl ? state.playlistItems : state.items;
+
+  if (!activeItems.length) {
+    if (isPl) {
+      listEl.innerHTML = `<div class="sub">Listeniz henüz boş. Keşfet sekmesindeki parçaların üzerindeki <strong>➕ Listeme Ekle</strong> düğmesiyle kendi çalma listenizi oluşturabilirsiniz.</div>`;
+      return;
+    }
     if (state.q.trim()) {
       const wrap = document.createElement("div");
       wrap.className = "sub";
@@ -396,9 +615,9 @@ function renderList() {
     return;
   }
 
-  const startRank = (state.page - 1) * state.limit;
+  const startRank = isPl ? 0 : (state.page - 1) * state.limit;
 
-  state.items.forEach((item, idx) => {
+  activeItems.forEach((item, idx) => {
     const rank = startRank + idx + 1;
     const card = document.createElement("div");
     card.className = "lib-item discover-card";
@@ -434,8 +653,9 @@ function renderList() {
     const titleWrap = document.createElement("div");
     titleWrap.className = "discover-title-wrap";
     const rankBadge = document.createElement("span");
-    rankBadge.className = `rank-pill${state.sort === "popular" && item.likes_count > 0 && rank <= 3 ? " top" : ""}`;
-    rankBadge.textContent = state.sort === "popular" && item.likes_count > 0 && rank === 1 ? "#1 🏆" : `#${rank}`;
+    const showTop = !isPl && state.sort === "popular" && item.likes_count > 0;
+    rankBadge.className = `rank-pill${showTop && rank <= 3 ? " top" : ""}`;
+    rankBadge.textContent = showTop && rank === 1 ? "#1 🏆" : `#${rank}`;
 
     const titleEl = document.createElement("div");
     titleEl.className = "lib-title";
@@ -589,6 +809,43 @@ function renderList() {
     });
 
     actions.append(playBtn, lyricsBtn, linkBtn, komaSel, remixBtn);
+
+    if (state.isLoggedIn) {
+      if (isPl) {
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "lib-btn";
+        upBtn.textContent = "▲";
+        upBtn.title = "Yukarı taşı";
+        upBtn.disabled = idx === 0;
+        upBtn.addEventListener("click", () => movePlaylistSong(idx, -1));
+
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = "lib-btn";
+        downBtn.textContent = "▼";
+        downBtn.title = "Aşağı taşı";
+        downBtn.disabled = idx === activeItems.length - 1;
+        downBtn.addEventListener("click", () => movePlaylistSong(idx, 1));
+
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "lib-btn";
+        rmBtn.textContent = "✕ Çıkar";
+        rmBtn.addEventListener("click", () => toggleSongInPlaylist(item, rmBtn));
+
+        actions.append(upBtn, downBtn, rmBtn);
+      } else {
+        const inList = state.playlistIds.has(item.id);
+        const plBtn = document.createElement("button");
+        plBtn.type = "button";
+        plBtn.className = `lib-btn${inList ? " in-playlist" : ""}`;
+        plBtn.textContent = inList ? "✓ Listemde" : "➕ Listeme Ekle";
+        plBtn.title = inList ? "Listemden çıkar" : "Çalma listeme ekle";
+        plBtn.addEventListener("click", () => toggleSongInPlaylist(item, plBtn));
+        actions.append(plBtn);
+      }
+    }
 
     body.append(topRow, meta, actions);
     main.append(coverSlot, body);
@@ -786,17 +1043,46 @@ $("spMute").addEventListener("click", () => {
 $("sortPopular").addEventListener("click", () => {
   state.sort = "popular";
   state.page = 1;
-  $("sortPopular").classList.add("active");
-  $("sortNewest").classList.remove("active");
+  setViewMode("discover");
   loadSongs();
 });
 $("sortNewest").addEventListener("click", () => {
   state.sort = "newest";
   state.page = 1;
-  $("sortNewest").classList.add("active");
-  $("sortPopular").classList.remove("active");
+  setViewMode("discover");
   loadSongs();
 });
+$("tabPlaylist")?.addEventListener("click", () => {
+  setViewMode("playlist");
+});
+$("btnSavePlaylistName")?.addEventListener("click", savePlaylistName);
+$("playlistNameInput")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    savePlaylistName();
+  }
+});
+$("btnPlaylistPlaySeq")?.addEventListener("click", () => {
+  if (!state.playlistItems.length) {
+    showStatus("Çalmak için listenize en az 1 parça ekleyin.", "warn");
+    return;
+  }
+  setShuffle(false, true);
+  playSong(state.playlistItems[0], null, null, "playlist");
+});
+$("btnPlaylistPlayShuffle")?.addEventListener("click", () => {
+  if (!state.playlistItems.length) {
+    showStatus("Çalmak için listenize en az 1 parça ekleyin.", "warn");
+    return;
+  }
+  state.shuffleVisited.clear();
+  state.shuffleHistory = [];
+  setShuffle(true, true);
+  const pick = state.playlistItems[Math.floor(Math.random() * state.playlistItems.length)];
+  state.shuffleVisited.add(pick.id);
+  playSong(pick, null, null, "playlist");
+});
+$("btnPlaylistClear")?.addEventListener("click", clearPlaylist);
 $("limitSelect").addEventListener("change", () => {
   state.limit = Number($("limitSelect").value) || 25;
   state.page = 1;
@@ -921,6 +1207,7 @@ async function refreshGlobalQueue() {
 // Boot
 ensureRecaptcha();
 loadSongs();
+checkAuthAndPlaylist();
 refreshGlobalQueue();
 setInterval(() => {
   if (document.visibilityState !== "hidden") refreshGlobalQueue();

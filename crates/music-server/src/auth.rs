@@ -293,6 +293,21 @@ impl AuthStore {
                status TEXT NOT NULL DEFAULT 'queued',
                created_at INTEGER NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS user_playlists (
+               id TEXT PRIMARY KEY,
+               owner_id TEXT NOT NULL UNIQUE,
+               name TEXT NOT NULL DEFAULT 'Listem',
+               created_at INTEGER NOT NULL,
+               updated_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS user_playlist_items (
+               playlist_id TEXT NOT NULL REFERENCES user_playlists(id) ON DELETE CASCADE,
+               song_id TEXT NOT NULL REFERENCES user_songs(id) ON DELETE CASCADE,
+               position INTEGER NOT NULL,
+               added_at INTEGER NOT NULL,
+               PRIMARY KEY(playlist_id, song_id)
+             );
+             CREATE INDEX IF NOT EXISTS idx_user_playlist_items_pos ON user_playlist_items(playlist_id, position, added_at);
              CREATE INDEX IF NOT EXISTS idx_partner_usage_pid ON partner_usage_ledger(partner_id, created_at);",
         )?;
         let _ = conn.execute("ALTER TABLE user_songs ADD COLUMN cover_path TEXT", []);
@@ -1902,6 +1917,20 @@ pub struct PublicSongsPage {
     pub total_pages: usize,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct UserPlaylistMeta {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserPlaylistView {
+    pub playlist: Option<UserPlaylistMeta>,
+    pub items: Vec<PublicSongItem>,
+}
+
 pub fn mask_author_name(name: Option<&str>, email: Option<&str>) -> String {
     if let Some(raw_name) = name.map(str::trim).filter(|s| !s.is_empty()) {
         if !raw_name.contains('@') {
@@ -2370,38 +2399,7 @@ impl AuthStore {
         };
 
         let mut stmt = conn.prepare(&sql)?;
-        let map_row = |row: &rusqlite::Row| -> rusqlite::Result<PublicSongItem> {
-            let author_raw: String = row.get(2)?;
-            let email_raw: Option<String> = row.get(3)?;
-            let format: String = row.get(11)?;
-            let share_token: String = row.get(12)?;
-            let cover_path: Option<String> = row.get(13)?;
-            let cover_token: Option<String> = row.get(14)?;
-            let cover_url = match (cover_token.as_deref(), cover_path.as_deref()) {
-                (Some(tok), Some(cp)) if !tok.is_empty() && !cp.is_empty() => Some(cover_url_for(tok, cp)),
-                _ => None,
-            };
-            let liked_int: i64 = row.get(17)?;
-            Ok(PublicSongItem {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                author_name: mask_author_name(Some(&author_raw), email_raw.as_deref()),
-                style: row.get(4)?,
-                lyrics: row.get(5)?,
-                prompt_description: row.get(6)?,
-                locale: row.get(7)?,
-                cot: row.get(8)?,
-                steps: row.get(9)?,
-                duration_seconds: row.get(10)?,
-                format: format.clone(),
-                audio_url: share_url_for(&share_token, &format),
-                cover_url,
-                likes_count: row.get(15)?,
-                created_at: row.get(16)?,
-                liked_by_me: liked_int != 0 && !voter_param.is_empty(),
-                koma_variants: Vec::new(),
-            })
-        };
+        let map_row = |row: &rusqlite::Row| map_public_song_row(row, voter_param);
 
         let mut items: Vec<PublicSongItem> = if let Some(ref pat) = q {
             stmt.query_map(params![voter_param, pat, limit as i64, offset as i64], map_row)?
@@ -2412,24 +2410,7 @@ impl AuthStore {
         };
         drop(stmt);
 
-        let mut vstmt = conn.prepare(
-            "SELECT makam_id, makam_name, strength, share_token
-             FROM user_koma_variants WHERE song_id = ?1 ORDER BY created_at ASC",
-        )?;
-        for item in &mut items {
-            let vars = vstmt
-                .query_map(params![&item.id], |row| {
-                    let share_token: String = row.get(3)?;
-                    Ok(PublicKomaVariant {
-                        makam_id: row.get(0)?,
-                        makam_name: row.get(1)?,
-                        strength: row.get(2)?,
-                        share_url: share_url_for(&share_token, "flac"),
-                    })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            item.koma_variants = vars;
-        }
+        hydrate_public_koma_variants(&conn, &mut items)?;
 
         Ok(PublicSongsPage {
             items,
@@ -2439,6 +2420,185 @@ impl AuthStore {
             limit,
             total_pages,
         })
+    }
+
+    pub fn get_user_playlist(&self, owner_id: &str, voter_key: Option<&str>) -> Result<UserPlaylistView> {
+        let _ = self.purge_expired_koma_variants();
+        let conn = self.conn.lock().unwrap();
+        get_user_playlist_conn(&conn, owner_id, voter_key.unwrap_or(""))
+    }
+
+    pub fn add_song_to_user_playlist(
+        &self,
+        owner_id: &str,
+        song_id: &str,
+        voter_key: Option<&str>,
+    ) -> Result<UserPlaylistView> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let song_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM user_songs WHERE id = ?1",
+            params![song_id],
+            |row| row.get(0),
+        )?;
+        if song_exists == 0 {
+            anyhow::bail!("song not found");
+        }
+        let pl = ensure_user_playlist_tx(&tx, owner_id, None)?;
+        let already: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM user_playlist_items WHERE playlist_id = ?1 AND song_id = ?2",
+            params![&pl.id, song_id],
+            |row| row.get(0),
+        )?;
+        if already == 0 {
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM user_playlist_items WHERE playlist_id = ?1",
+                params![&pl.id],
+                |row| row.get(0),
+            )?;
+            if count >= 200 {
+                anyhow::bail!("playlist limit reached (max 200 songs)");
+            }
+            let next_pos: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM user_playlist_items WHERE playlist_id = ?1",
+                params![&pl.id],
+                |row| row.get(0),
+            )?;
+            let now = now_unix();
+            tx.execute(
+                "INSERT INTO user_playlist_items (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)",
+                params![&pl.id, song_id, next_pos, now],
+            )?;
+            tx.execute(
+                "UPDATE user_playlists SET updated_at = ?1 WHERE id = ?2",
+                params![now, &pl.id],
+            )?;
+        }
+        tx.commit()?;
+        get_user_playlist_conn(&conn, owner_id, voter_key.unwrap_or(""))
+    }
+
+    pub fn remove_song_from_user_playlist(
+        &self,
+        owner_id: &str,
+        song_id: &str,
+        voter_key: Option<&str>,
+    ) -> Result<UserPlaylistView> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let pl_id: Option<String> = tx
+            .query_row(
+                "SELECT id FROM user_playlists WHERE owner_id = ?1",
+                params![owner_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(pid) = pl_id {
+            let deleted = tx.execute(
+                "DELETE FROM user_playlist_items WHERE playlist_id = ?1 AND song_id = ?2",
+                params![&pid, song_id],
+            )?;
+            if deleted > 0 {
+                let remaining: Vec<String> = {
+                    let mut stmt = tx.prepare(
+                        "SELECT song_id FROM user_playlist_items WHERE playlist_id = ?1 ORDER BY position ASC, added_at ASC",
+                    )?;
+                    let rows = stmt
+                        .query_map(params![&pid], |row| row.get(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    rows
+                };
+                for (idx, sid) in remaining.iter().enumerate() {
+                    tx.execute(
+                        "UPDATE user_playlist_items SET position = ?1 WHERE playlist_id = ?2 AND song_id = ?3",
+                        params![idx as i64, &pid, sid],
+                    )?;
+                }
+                tx.execute(
+                    "UPDATE user_playlists SET updated_at = ?1 WHERE id = ?2",
+                    params![now_unix(), &pid],
+                )?;
+            }
+        }
+        tx.commit()?;
+        get_user_playlist_conn(&conn, owner_id, voter_key.unwrap_or(""))
+    }
+
+    pub fn update_user_playlist(
+        &self,
+        owner_id: &str,
+        name: Option<&str>,
+        song_ids: Option<&[String]>,
+        voter_key: Option<&str>,
+    ) -> Result<UserPlaylistView> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let clean_name = name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(80).collect::<String>());
+        let pl = ensure_user_playlist_tx(&tx, owner_id, clean_name.as_deref())?;
+        let now = now_unix();
+        if let Some(ref nm) = clean_name {
+            tx.execute(
+                "UPDATE user_playlists SET name = ?1, updated_at = ?2 WHERE id = ?3",
+                params![nm, now, &pl.id],
+            )?;
+        }
+        if let Some(ids) = song_ids {
+            if ids.len() > 200 {
+                anyhow::bail!("playlist limit reached (max 200 songs)");
+            }
+            let existing_added: HashMap<String, i64> = {
+                let mut stmt = tx.prepare(
+                    "SELECT song_id, added_at FROM user_playlist_items WHERE playlist_id = ?1",
+                )?;
+                let rows = stmt
+                    .query_map(params![&pl.id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows.into_iter().collect()
+            };
+            tx.execute(
+                "DELETE FROM user_playlist_items WHERE playlist_id = ?1",
+                params![&pl.id],
+            )?;
+            let mut seen = std::collections::HashSet::new();
+            let mut pos = 0i64;
+            for sid in ids {
+                if !seen.insert(sid.as_str()) {
+                    continue;
+                }
+                let exists: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM user_songs WHERE id = ?1",
+                    params![sid],
+                    |row| row.get(0),
+                )?;
+                if exists == 0 {
+                    continue;
+                }
+                let added_at = existing_added.get(sid).copied().unwrap_or(now);
+                tx.execute(
+                    "INSERT INTO user_playlist_items (playlist_id, song_id, position, added_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![&pl.id, sid, pos, added_at],
+                )?;
+                pos += 1;
+            }
+            tx.execute(
+                "UPDATE user_playlists SET updated_at = ?1 WHERE id = ?2",
+                params![now, &pl.id],
+            )?;
+        }
+        tx.commit()?;
+        get_user_playlist_conn(&conn, owner_id, voter_key.unwrap_or(""))
+    }
+
+    pub fn delete_user_playlist(&self, owner_id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM user_playlists WHERE owner_id = ?1",
+            params![owner_id],
+        )?;
+        Ok(())
     }
 
     pub fn toggle_song_like(&self, song_id: &str, voter_key: &str) -> Result<(i64, bool)> {
@@ -3151,6 +3311,154 @@ pub async fn partner_update_webhook(
         .update_partner_webhook(pid, body.webhook_url.as_deref())
         .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(json!({ "ok": true, "partner_id": pid, "webhook_url": body.webhook_url })))
+}
+
+fn map_public_song_row(row: &rusqlite::Row, voter_param: &str) -> rusqlite::Result<PublicSongItem> {
+    let author_raw: String = row.get(2)?;
+    let email_raw: Option<String> = row.get(3)?;
+    let format: String = row.get(11)?;
+    let share_token: String = row.get(12)?;
+    let cover_path: Option<String> = row.get(13)?;
+    let cover_token: Option<String> = row.get(14)?;
+    let cover_url = match (cover_token.as_deref(), cover_path.as_deref()) {
+        (Some(tok), Some(cp)) if !tok.is_empty() && !cp.is_empty() => Some(cover_url_for(tok, cp)),
+        _ => None,
+    };
+    let liked_int: i64 = row.get(17)?;
+    Ok(PublicSongItem {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        author_name: mask_author_name(Some(&author_raw), email_raw.as_deref()),
+        style: row.get(4)?,
+        lyrics: row.get(5)?,
+        prompt_description: row.get(6)?,
+        locale: row.get(7)?,
+        cot: row.get(8)?,
+        steps: row.get(9)?,
+        duration_seconds: row.get(10)?,
+        format: format.clone(),
+        audio_url: share_url_for(&share_token, &format),
+        cover_url,
+        likes_count: row.get(15)?,
+        created_at: row.get(16)?,
+        liked_by_me: liked_int != 0 && !voter_param.is_empty(),
+        koma_variants: Vec::new(),
+    })
+}
+
+fn hydrate_public_koma_variants(conn: &Connection, items: &mut [PublicSongItem]) -> Result<()> {
+    let mut vstmt = conn.prepare(
+        "SELECT makam_id, makam_name, strength, share_token
+         FROM user_koma_variants WHERE song_id = ?1 ORDER BY created_at ASC",
+    )?;
+    for item in items {
+        let vars = vstmt
+            .query_map(params![&item.id], |row| {
+                let share_token: String = row.get(3)?;
+                Ok(PublicKomaVariant {
+                    makam_id: row.get(0)?,
+                    makam_name: row.get(1)?,
+                    strength: row.get(2)?,
+                    share_url: share_url_for(&share_token, "flac"),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        item.koma_variants = vars;
+    }
+    Ok(())
+}
+
+fn ensure_user_playlist_tx(
+    tx: &rusqlite::Transaction<'_>,
+    owner_id: &str,
+    default_name: Option<&str>,
+) -> Result<UserPlaylistMeta> {
+    if let Some(meta) = tx
+        .query_row(
+            "SELECT id, name, created_at, updated_at FROM user_playlists WHERE owner_id = ?1",
+            params![owner_id],
+            |row| {
+                Ok(UserPlaylistMeta {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    created_at: row.get(2)?,
+                    updated_at: row.get(3)?,
+                })
+            },
+        )
+        .optional()?
+    {
+        return Ok(meta);
+    }
+    let id = format!("pl_{}", Uuid::new_v4().simple());
+    let name = default_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Listem")
+        .chars()
+        .take(80)
+        .collect::<String>();
+    let now = now_unix();
+    tx.execute(
+        "INSERT INTO user_playlists (id, owner_id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![&id, owner_id, &name, now, now],
+    )?;
+    Ok(UserPlaylistMeta {
+        id,
+        name,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+fn get_user_playlist_conn(
+    conn: &Connection,
+    owner_id: &str,
+    voter_param: &str,
+) -> Result<UserPlaylistView> {
+    let playlist: Option<UserPlaylistMeta> = conn
+        .query_row(
+            "SELECT id, name, created_at, updated_at FROM user_playlists WHERE owner_id = ?1",
+            params![owner_id],
+            |row| {
+                Ok(UserPlaylistMeta {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    created_at: row.get(2)?,
+                    updated_at: row.get(3)?,
+                })
+            },
+        )
+        .optional()?;
+    let Some(pl) = playlist else {
+        return Ok(UserPlaylistView {
+            playlist: None,
+            items: Vec::new(),
+        });
+    };
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.title, COALESCE(u.name, ''), COALESCE(NULLIF(s.owner_email, ''), u.email),
+                s.style, s.lyrics, s.prompt_description, s.locale, s.cot, s.steps,
+                s.duration_seconds, s.format, s.share_token, s.cover_path, s.cover_token,
+                s.likes_count, s.created_at,
+                EXISTS(SELECT 1 FROM song_likes l WHERE l.song_id = s.id AND l.voter_key = ?1)
+         FROM user_playlist_items pi
+         JOIN user_songs s ON s.id = pi.song_id
+         LEFT JOIN users u ON u.id = s.owner_id
+         WHERE pi.playlist_id = ?2
+         ORDER BY pi.position ASC, pi.added_at ASC",
+    )?;
+    let mut items = stmt
+        .query_map(params![voter_param, &pl.id], |row| {
+            map_public_song_row(row, voter_param)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    hydrate_public_koma_variants(conn, &mut items)?;
+    Ok(UserPlaylistView {
+        playlist: Some(pl),
+        items,
+    })
 }
 
 #[cfg(test)]

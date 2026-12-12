@@ -1781,6 +1781,17 @@ pub async fn serve() -> anyhow::Result<()> {
         .route("/v1/queue", get(public_queue_handler))
         .route("/v1/user/library", get(user_library_handler))
         .route(
+            "/v1/user/playlist",
+            get(get_user_playlist_handler)
+                .put(update_user_playlist_handler)
+                .delete(delete_user_playlist_handler),
+        )
+        .route("/v1/user/playlist/songs", post(add_user_playlist_song_handler))
+        .route(
+            "/v1/user/playlist/songs/{song_id}",
+            axum::routing::delete(remove_user_playlist_song_handler),
+        )
+        .route(
             "/v1/user/library/{song_id}",
             axum::routing::delete(auth::delete_user_library_song),
         )
@@ -10533,6 +10544,139 @@ async fn list_public_songs_handler(
         "page": data.page,
         "limit": data.limit,
         "total_pages": data.total_pages,
+    })))
+}
+
+#[derive(Deserialize)]
+struct UserPlaylistAddSongRequest {
+    song_id: String,
+}
+
+#[derive(Deserialize)]
+struct UserPlaylistUpdateRequest {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    song_ids: Option<Vec<String>>,
+}
+
+async fn get_user_playlist_handler(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: header::HeaderMap,
+    axum::extract::Extension(principal): axum::extract::Extension<remote::AuthPrincipal>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let store = auth::global()
+        .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Üyelik deposu hazır değil.".into()))?;
+    let (owner_id, _, _) = auth::principal_owner_info(&principal);
+    let ip = auth::client_ip_label(&peer, &headers);
+    let voter_key = resolve_public_voter_key(&headers, &ip);
+    let view = store
+        .get_user_playlist(&owner_id, Some(&voter_key))
+        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "playlist": view.playlist,
+        "items": view.items,
+    })))
+}
+
+async fn add_user_playlist_song_handler(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: header::HeaderMap,
+    axum::extract::Extension(principal): axum::extract::Extension<remote::AuthPrincipal>,
+    Json(body): Json<UserPlaylistAddSongRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let store = auth::global()
+        .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Üyelik deposu hazır değil.".into()))?;
+    let (owner_id, _, _) = auth::principal_owner_info(&principal);
+    let ip = auth::client_ip_label(&peer, &headers);
+    let voter_key = resolve_public_voter_key(&headers, &ip);
+    let view = store
+        .add_song_to_user_playlist(&owner_id, body.song_id.trim(), Some(&voter_key))
+        .map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("not found") {
+                api_error(StatusCode::NOT_FOUND, "Parça bulunamadı.".into())
+            } else if msg.contains("limit") {
+                api_error(StatusCode::BAD_REQUEST, "Liste en fazla 200 parça alabilir.".into())
+            } else {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, msg)
+            }
+        })?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "playlist": view.playlist,
+        "items": view.items,
+    })))
+}
+
+async fn remove_user_playlist_song_handler(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: header::HeaderMap,
+    axum::extract::Extension(principal): axum::extract::Extension<remote::AuthPrincipal>,
+    Path(song_id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let store = auth::global()
+        .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Üyelik deposu hazır değil.".into()))?;
+    let (owner_id, _, _) = auth::principal_owner_info(&principal);
+    let ip = auth::client_ip_label(&peer, &headers);
+    let voter_key = resolve_public_voter_key(&headers, &ip);
+    let view = store
+        .remove_song_from_user_playlist(&owner_id, song_id.trim(), Some(&voter_key))
+        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "playlist": view.playlist,
+        "items": view.items,
+    })))
+}
+
+async fn update_user_playlist_handler(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: header::HeaderMap,
+    axum::extract::Extension(principal): axum::extract::Extension<remote::AuthPrincipal>,
+    Json(body): Json<UserPlaylistUpdateRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let store = auth::global()
+        .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Üyelik deposu hazır değil.".into()))?;
+    let (owner_id, _, _) = auth::principal_owner_info(&principal);
+    let ip = auth::client_ip_label(&peer, &headers);
+    let voter_key = resolve_public_voter_key(&headers, &ip);
+    let view = store
+        .update_user_playlist(
+            &owner_id,
+            body.name.as_deref(),
+            body.song_ids.as_deref(),
+            Some(&voter_key),
+        )
+        .map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("limit") {
+                api_error(StatusCode::BAD_REQUEST, "Liste en fazla 200 parça alabilir.".into())
+            } else {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, msg)
+            }
+        })?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "playlist": view.playlist,
+        "items": view.items,
+    })))
+}
+
+async fn delete_user_playlist_handler(
+    axum::extract::Extension(principal): axum::extract::Extension<remote::AuthPrincipal>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let store = auth::global()
+        .ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Üyelik deposu hazır değil.".into()))?;
+    let (owner_id, _, _) = auth::principal_owner_info(&principal);
+    store
+        .delete_user_playlist(&owner_id)
+        .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "playlist": Value::Null,
+        "items": [],
     })))
 }
 

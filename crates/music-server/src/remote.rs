@@ -336,6 +336,7 @@ fn is_member_allowed_route(method: &Method, path: &str) -> bool {
                     | "/v1/werrozan/status"
                     | "/v1/werrozan/makams"
                     | "/v1/user/library"
+                    | "/v1/user/playlist"
             ) {
                 return true;
             }
@@ -355,6 +356,7 @@ fn is_member_allowed_route(method: &Method, path: &str) -> bool {
                     | "/v1/music/jobs"
                     | "/v1/auth/rotate-key"
                     | "/v1/auth/preferences"
+                    | "/v1/user/playlist/songs"
             ) {
                 return true;
             }
@@ -367,7 +369,14 @@ fn is_member_allowed_route(method: &Method, path: &str) -> bool {
             }
             false
         }
+        Method::PUT => path == "/v1/user/playlist",
         Method::DELETE => {
+            if path == "/v1/user/playlist" {
+                return true;
+            }
+            if let Some(rest) = path.strip_prefix("/v1/user/playlist/songs/") {
+                return !rest.is_empty() && !rest.contains('/');
+            }
             if let Some(rest) = path.strip_prefix("/v1/user/library/") {
                 return !rest.is_empty() && !rest.contains('/');
             }
