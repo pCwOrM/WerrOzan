@@ -889,6 +889,29 @@ body.has-sticky-player .grecaptcha-badge { bottom: 112px !important; z-index: 85
   white-space: pre-wrap; max-height: 55vh; overflow-y: auto; color: var(--text);
 }
 
+.playlist-bar {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+  margin-top: 12px; padding: 10px 12px; border-radius: 12px;
+  background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3);
+}
+.playlist-bar-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1; min-width: 240px; }
+.playlist-bar-label { font-size: 0.8rem; font-weight: 700; color: #6ee7b7; white-space: nowrap; }
+.playlist-name-input {
+  flex: 1; min-width: 150px; max-width: 260px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 10px; font-size: 0.85rem; font-family: inherit;
+}
+.playlist-bar-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lib-btn.in-playlist {
+  background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.45);
+}
+.sp-author-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sp-context-pill {
+  font-size: 0.68rem; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+  background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4);
+  white-space: nowrap; flex-shrink: 0;
+}
+
 @media (max-width: 640px) {
   .wrap {
     padding: 12px 12px calc(84px + env(safe-area-inset-bottom));
@@ -984,6 +1007,13 @@ body.has-sticky-player .grecaptcha-badge { bottom: 112px !important; z-index: 85
   .discover-controls { flex-direction: column; align-items: stretch; gap: 10px; }
   .discover-controls .tabs { display: grid; grid-template-columns: 1fr 1fr; width: 100%; gap: 8px; }
   .discover-controls .tab-btn { width: 100%; min-height: 40px; text-align: center; justify-content: center; padding: 8px; font-size: 0.8rem; }
+  .discover-controls .tab-btn-playlist { grid-column: 1 / -1; }
+  .playlist-bar { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; }
+  .playlist-bar-left { min-width: 0; width: 100%; }
+  .playlist-name-input { max-width: none; min-width: 0; min-height: 38px; }
+  .playlist-bar-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+  .playlist-bar-actions button { min-height: 38px; justify-content: center; }
+  #btnPlaylistClear { grid-column: 1 / -1; }
   .discover-search-row { width: 100%; justify-content: stretch; gap: 8px; }
   .discover-search-row input[type="search"] { flex: 1 1 100%; min-width: 0; width: 100%; max-width: none; min-height: 42px; padding: 9px 12px; }
   .discover-search-row select { flex: 1 1 46%; min-width: 0; min-height: 40px; padding: 8px 10px; }

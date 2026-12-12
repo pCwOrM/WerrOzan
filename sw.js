@@ -1,4 +1,4 @@
-const CACHE_NAME = "werrozan-shell-v78";
+const CACHE_NAME = "werrozan-shell-v79";
 const SHELL_ASSETS = [
   "./index.html",
   "./kesfet.html",

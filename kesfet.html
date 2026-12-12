@@ -27,7 +27,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="stylesheet" href="./styles.css?v=67" />
+  <link rel="stylesheet" href="./styles.css?v=68" />
 </head>
 <body class="has-sticky-player">
   <div class="wrap">
@@ -66,6 +66,7 @@
         <div class="tabs" role="tablist" aria-label="Sıralama">
           <button id="sortPopular" class="tab-btn active" type="button">❤️ En Çok Beğenilenler</button>
           <button id="sortNewest" class="tab-btn" type="button">🕒 En Yeniler</button>
+          <button id="tabPlaylist" class="tab-btn tab-btn-playlist" type="button" style="display:none;">📂 Listem (0)</button>
         </div>
         <div class="discover-search-row">
           <input id="searchInput" type="search" placeholder="Şarkı adı, stil veya söz ara..." aria-label="Şarkı ara" />
@@ -74,6 +75,19 @@
             <option value="50">50 / sayfa</option>
           </select>
           <button id="btnRefreshDiscover" class="koma" type="button">↻ Yenile</button>
+        </div>
+      </div>
+
+      <div id="playlistBar" class="playlist-bar" style="display:none;">
+        <div class="playlist-bar-left">
+          <span class="playlist-bar-label">📂 Çalma Listem</span>
+          <input id="playlistNameInput" class="playlist-name-input" type="text" maxlength="80" placeholder="Liste adı (ör. Listem)" aria-label="Çalma listesi adı" />
+          <button id="btnSavePlaylistName" class="koma" type="button">Kaydet</button>
+        </div>
+        <div class="playlist-bar-actions">
+          <button id="btnPlaylistPlaySeq" class="lib-btn play" type="button">▶ Sırayla Çal</button>
+          <button id="btnPlaylistPlayShuffle" class="lib-btn koma" type="button">🔀 Karışık Çal</button>
+          <button id="btnPlaylistClear" class="lib-btn" type="button">🗑 Temizle</button>
         </div>
       </div>
 
@@ -135,7 +149,10 @@
         <img id="spCover" class="sp-cover" src="./assets/werrozan-logo.svg" alt="Kapak" />
         <div class="sp-meta">
           <div id="spTitle" class="sp-title">—</div>
-          <div id="spAuthor" class="sp-author">—</div>
+          <div class="sp-author-row">
+            <span id="spAuthor" class="sp-author">—</span>
+            <span id="spContextPill" class="sp-context-pill" style="display:none;">📂 Listem</span>
+          </div>
         </div>
       </div>
       <div class="sp-controls">
@@ -186,7 +203,7 @@
     </div>
   </div>
 
-  <script type="module" src="./kesfet.js?v=71"></script>
+  <script type="module" src="./kesfet.js?v=72"></script>
   <script type="module" src="./pwa.js?v=67"></script>
 </body>
 </html>
