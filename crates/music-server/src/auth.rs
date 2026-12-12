@@ -1816,9 +1816,9 @@ pub async fn demo_named_file(
     Ok(resp)
 }
 
-// ---------- Per-User Media Library (Max 20 Main Songs; 100 for WerrOzan System User) ----------
+// ---------- Per-User Media Library (Max 30 Main Songs; 100 for WerrOzan System User) ----------
 
-pub const MAX_USER_SONGS: usize = 20;
+pub const MAX_USER_SONGS: usize = 30;
 pub const MAX_SYSTEM_USER_SONGS: usize = 100;
 pub const MAX_PARTNER_SONGS: usize = 1000;
 
@@ -3618,11 +3618,11 @@ mod tests {
         assert_eq!(pop.items[1].id, "song-2");
         assert!(pop.items[1].liked_by_me);
         assert!(!pop.items[0].liked_by_me);
-        assert_eq!(pop.items[2].id, "song-21", "0-like songs follow liked songs in newest-first order");
+        assert_eq!(pop.items[2].id, format!("song-{}", MAX_USER_SONGS + 1), "0-like songs follow liked songs in newest-first order");
 
-        // Pagination check (limit=4 across 20 songs -> 5 pages)
+        // Pagination check (limit=4 across MAX_USER_SONGS songs)
         let paged = store.list_public_songs(2, 4, "newest", None, None).unwrap();
-        assert_eq!(paged.total_pages, 5);
+        assert_eq!(paged.total_pages, (MAX_USER_SONGS + 3) / 4);
         assert_eq!(paged.items.len(), 4);
     }
 }
