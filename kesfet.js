@@ -79,6 +79,9 @@ const state = {
   shuffle: localStorage.getItem(LS_SHUFFLE) === "1",
   shuffleHistory: [],
   shuffleVisited: new Set(),
+  shufflePool: [],
+  shufflePoolQuery: "",
+  shuffleFetching: null,
 };
 
 const audio = $("globalAudio");
@@ -230,17 +233,50 @@ function setShuffle(on, save = true) {
   if (btn) {
     btn.classList.toggle("is-active", state.shuffle);
     btn.setAttribute("aria-pressed", state.shuffle ? "true" : "false");
-    btn.title = state.shuffle ? "Karışık Çal (Shuffle): Açık" : "Karışık Çal (Shuffle): Kapalı";
+    btn.title = state.shuffle ? "Karışık Çal (Shuffle): Açık (Tüm Parçalar)" : "Karışık Çal (Shuffle): Kapalı";
   }
   if (save) localStorage.setItem(LS_SHUFFLE, state.shuffle ? "1" : "0");
+  if (state.shuffle && state.total > state.items.length) {
+    fetchShufflePool().catch(() => {});
+  }
 }
 
-function playAdjacent(step) {
-  if (!state.items.length) return;
-  if (state.shuffle && state.items.length > 1) {
+async function fetchShufflePool() {
+  if (state.shuffleFetching) return state.shuffleFetching;
+  const qNorm = state.q.trim();
+  state.shuffleFetching = (async () => {
+    try {
+      const params = new URLSearchParams({
+        page: "1",
+        limit: "50",
+        sort: "random",
+      });
+      if (qNorm) params.set("q", qNorm);
+      const resp = await fetch(`${API_BASE}/v1/public/songs?${params.toString()}`, {
+        headers: buildHeaders(),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.ok && Array.isArray(data.items) && data.items.length) {
+        state.shufflePool = data.items;
+        state.shufflePoolQuery = qNorm;
+      }
+    } finally {
+      state.shuffleFetching = null;
+    }
+  })();
+  return state.shuffleFetching;
+}
+
+function findItemById(id) {
+  return state.items.find((x) => x.id === id) || state.shufflePool.find((x) => x.id === id) || null;
+}
+
+async function playAdjacent(step) {
+  if (!state.items.length && !state.shufflePool.length) return;
+  if (state.shuffle && state.total > 1) {
     if (step < 0 && state.shuffleHistory.length > 0) {
-      const prevId = state.shuffleHistory.pop();
-      const prevItem = state.items.find((x) => x.id === prevId);
+      const prevEntry = state.shuffleHistory.pop();
+      const prevItem = typeof prevEntry === "string" ? findItemById(prevEntry) : prevEntry;
       if (prevItem) {
         playSong(prevItem);
         return;
@@ -249,10 +285,42 @@ function playAdjacent(step) {
     if (state.playingId) {
       state.shuffleVisited.add(state.playingId);
       if (step > 0) {
-        state.shuffleHistory.push(state.playingId);
-        if (state.shuffleHistory.length > 50) state.shuffleHistory.shift();
+        const curItem = findItemById(state.playingId);
+        if (curItem) {
+          state.shuffleHistory.push(curItem);
+          if (state.shuffleHistory.length > 50) state.shuffleHistory.shift();
+        }
       }
     }
+
+    const qNorm = state.q.trim();
+    const useFullCatalog = state.total > state.items.length;
+    if (useFullCatalog) {
+      if (state.shufflePoolQuery !== qNorm || !state.shufflePool.length) {
+        await fetchShufflePool().catch(() => {});
+      }
+      let source = state.shufflePool.length ? state.shufflePool : state.items;
+      let pool = source.filter((x) => x.id !== state.playingId && !state.shuffleVisited.has(x.id));
+      if (!pool.length) {
+        if (state.total > source.length) {
+          await fetchShufflePool().catch(() => {});
+          source = state.shufflePool.length ? state.shufflePool : state.items;
+          pool = source.filter((x) => x.id !== state.playingId && !state.shuffleVisited.has(x.id));
+        }
+        if (!pool.length) {
+          state.shuffleVisited.clear();
+          if (state.playingId) state.shuffleVisited.add(state.playingId);
+          pool = source.filter((x) => x.id !== state.playingId);
+        }
+      }
+      const pick = pool[Math.floor(Math.random() * pool.length)] || source[0];
+      if (pick) {
+        state.shuffleVisited.add(pick.id);
+        playSong(pick);
+      }
+      return;
+    }
+
     let pool = state.items.filter((x) => x.id !== state.playingId && !state.shuffleVisited.has(x.id));
     if (!pool.length) {
       state.shuffleVisited.clear();
@@ -636,6 +704,10 @@ async function loadSongs() {
     state.total = Number(data.total || 0);
     state.page = Number(data.page || 1);
     state.totalPages = Number(data.total_pages || 1);
+
+    if (state.shuffle && state.total > state.items.length && (state.shufflePoolQuery !== state.q.trim() || !state.shufflePool.length)) {
+      fetchShufflePool().catch(() => {});
+    }
 
     $("statTotalSongs").textContent = `${state.total} Parça`;
     $("statTotalLikes").dataset.sum = String(data.total_likes || 0);
