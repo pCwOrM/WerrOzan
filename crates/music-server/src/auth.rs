@@ -2308,10 +2308,10 @@ impl AuthStore {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| format!("%{}%", s.to_lowercase()));
-        let order_clause = if sort == "newest" {
-            "ORDER BY s.created_at DESC, s.rowid DESC"
-        } else {
-            "ORDER BY s.likes_count DESC, s.created_at DESC, s.rowid DESC"
+        let order_clause = match sort {
+            "newest" => "ORDER BY s.created_at DESC, s.rowid DESC",
+            "random" => "ORDER BY RANDOM()",
+            _ => "ORDER BY s.likes_count DESC, s.created_at DESC, s.rowid DESC",
         };
 
         let conn = self.conn.lock().unwrap();
