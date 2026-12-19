@@ -632,6 +632,13 @@ function renderList() {
 
     // Cover
     const coverSlot = document.createElement("div");
+    const showCoverPlaceholder = () => {
+      coverSlot.innerHTML = "";
+      const ph = document.createElement("div");
+      ph.className = "lib-cover-placeholder";
+      ph.textContent = "🎵";
+      coverSlot.appendChild(ph);
+    };
     if (item.cover_url) {
       const img = document.createElement("img");
       img.className = "lib-cover";
@@ -640,12 +647,10 @@ function renderList() {
       img.loading = "lazy";
       img.title = "Büyütmek için tıklayın";
       img.addEventListener("click", () => openCoverLightbox(item.cover_url, item.title));
+      img.addEventListener("error", showCoverPlaceholder, { once: true });
       coverSlot.appendChild(img);
     } else {
-      const ph = document.createElement("div");
-      ph.className = "lib-cover-placeholder";
-      ph.textContent = "🎵";
-      coverSlot.appendChild(ph);
+      showCoverPlaceholder();
     }
 
     const body = document.createElement("div");
