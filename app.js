@@ -1754,6 +1754,13 @@ async function refreshUserLibrary() {
         img.alt = `${s.title || "Şarkı"} kapak görseli`;
         img.title = "Büyütmek ve indirmek için tıklayın";
         img.addEventListener("click", () => openCoverLightbox(coverUrl, s.title || "Kapak Görseli"));
+        img.addEventListener("error", () => {
+          coverSlot.innerHTML = "";
+          const ph = document.createElement("div");
+          ph.className = "lib-cover-placeholder";
+          ph.textContent = "🎵";
+          coverSlot.appendChild(ph);
+        }, { once: true });
         coverSlot.appendChild(img);
       };
 
