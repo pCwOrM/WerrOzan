@@ -8,6 +8,7 @@
 [![Radio-Browser](https://img.shields.io/badge/Radio--Browser-Verified-10b981?style=for-the-badge)](https://www.radio-browser.info/history/ea3f5612-dcc7-48e3-84c4-780ea182f096)
 [![Xiph Icecast](https://img.shields.io/badge/Xiph_Icecast-Listed-0284c7?style=for-the-badge)](https://dir.xiph.org/search?q=WerrOzan)
 [![Internet-Radio](https://img.shields.io/badge/Internet--Radio-Live-dc2626?style=for-the-badge)](https://www.internet-radio.com/search/?radio=WerrOzan)
+[![GetMeRadio](https://img.shields.io/badge/GetMeRadio-werrozan--fm-9333ea?style=for-the-badge)](https://getme.radio/werrozan-fm)
 [![Public Catalog](https://img.shields.io/badge/Public_Catalog-85_Tracks-0ea5e9?style=for-the-badge)](https://ozan.werr.io/kesfet.html)
 [![License: BSL 1.1](https://img.shields.io/badge/License-BSL_1.1-f59e0b?style=for-the-badge)](LICENSE)
 
