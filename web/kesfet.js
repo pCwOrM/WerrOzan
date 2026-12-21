@@ -184,7 +184,14 @@ function playSong(item, overrideUrl = null, variantLabel = null, contextOverride
 
   if (state.playingId === item.id && state.playingUrl === targetUrl) {
     if (audio.paused) {
-      audio.play().catch(() => {});
+      if (audio.error || audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+        audio.src = targetUrl;
+        audio.load();
+      }
+      audio.play().catch((err) => {
+        if (err?.name === "AbortError" || /interrupted by/i.test(err?.message || "")) return;
+        showStatus(`Ses çalınamadı: ${err.message}`, "warn");
+      });
     } else {
       audio.pause();
     }
@@ -236,10 +243,23 @@ function playSong(item, overrideUrl = null, variantLabel = null, contextOverride
   });
 
   const mySeq = ++kesfetPlaySeq;
-  audio.play().catch((err) => {
-    if (mySeq !== kesfetPlaySeq || err?.name === "AbortError" || /interrupted by/i.test(err?.message || "")) return;
-    showStatus(`Ses çalınamadı: ${err.message}`, "warn");
-  });
+  const startPlayback = (allowRetry) => {
+    audio.play().catch((err) => {
+      if (mySeq !== kesfetPlaySeq || err?.name === "AbortError" || /interrupted by/i.test(err?.message || "")) return;
+      if (allowRetry) {
+        setTimeout(() => {
+          if (mySeq !== kesfetPlaySeq) return;
+          const sep = targetUrl.includes("?") ? "&" : "?";
+          audio.src = `${targetUrl}${sep}_r=${Date.now()}`;
+          audio.load();
+          startPlayback(false);
+        }, 600);
+        return;
+      }
+      showStatus(`Ses çalınamadı: ${err.message}`, "warn");
+    });
+  };
+  startPlayback(true);
   updatePlayingUI();
 }
 
@@ -995,13 +1015,27 @@ audio.addEventListener("timeupdate", () => {
   syncPlaybackPosition(audio);
 });
 audio.addEventListener("play", updatePlayingUI);
+audio.addEventListener("playing", () => {
+  showStatus("", "");
+  updatePlayingUI();
+});
 audio.addEventListener("pause", updatePlayingUI);
 audio.addEventListener("ended", () => playAdjacent(1));
 
 $("spPlayPause").addEventListener("click", () => {
   if (!audio.src) return;
-  if (audio.paused) audio.play().catch(() => {});
-  else audio.pause();
+  if (audio.paused) {
+    if (audio.error || audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+      if (state.playingUrl) audio.src = state.playingUrl;
+      audio.load();
+    }
+    audio.play().catch((err) => {
+      if (err?.name === "AbortError" || /interrupted by/i.test(err?.message || "")) return;
+      showStatus(`Ses çalınamadı: ${err.message}`, "warn");
+    });
+  } else {
+    audio.pause();
+  }
 });
 $("spShuffle")?.addEventListener("click", () => setShuffle(!state.shuffle, true));
 setShuffle(state.shuffle, false);
