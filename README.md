@@ -4,7 +4,7 @@
 ### 53-Koma AI Music Studio, CoT Score Engine & B2B Partner API
 
 [![Live Studio](https://img.shields.io/badge/Live_Studio-ozan.werr.io-7c3aed?style=for-the-badge)](https://ozan.werr.io/)
-[![WERRadio 7/24](https://img.shields.io/badge/WERRadio_24%2F7-rad.werr.io-10b981?style=for-the-badge)](https://rad.werr.io/)
+[![WERRadio 7/24](https://img.shields.io/badge/WERRadio_24%2F7-werrad.io-10b981?style=for-the-badge)](https://werrad.io/)
 [![Public Catalog](https://img.shields.io/badge/Public_Catalog-85_Tracks-0ea5e9?style=for-the-badge)](https://ozan.werr.io/kesfet.html)
 [![License: BSL 1.1](https://img.shields.io/badge/License-BSL_1.1-f59e0b?style=for-the-badge)](LICENSE)
 
