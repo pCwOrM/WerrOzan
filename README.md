@@ -5,6 +5,7 @@
 
 [![Live Studio](https://img.shields.io/badge/Live_Studio-ozan.werr.io-7c3aed?style=for-the-badge)](https://ozan.werr.io/)
 [![WERRadio 7/24](https://img.shields.io/badge/WERRadio_24%2F7-werrad.io-10b981?style=for-the-badge)](https://werrad.io/)
+[![Radio-Browser](https://img.shields.io/badge/Radio--Browser-Verified-10b981?style=for-the-badge)](https://www.radio-browser.info/history/ea3f5612-dcc7-48e3-84c4-780ea182f096)
 [![Public Catalog](https://img.shields.io/badge/Public_Catalog-85_Tracks-0ea5e9?style=for-the-badge)](https://ozan.werr.io/kesfet.html)
 [![License: BSL 1.1](https://img.shields.io/badge/License-BSL_1.1-f59e0b?style=for-the-badge)](LICENSE)
 
