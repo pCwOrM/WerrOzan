@@ -115,10 +115,23 @@ function playStudioTrack({ url, title, subtitle = "WerrOzan Stüdyo", cover = ".
     audio,
   });
   const mySeq = ++studioPlaySeq;
-  audio.play().catch((err) => {
-    if (mySeq !== studioPlaySeq || err?.name === "AbortError" || /interrupted by/i.test(err?.message || "")) return;
-    appendLog(`Ses çalınamadı: ${err.message}`);
-  });
+  const startPlayback = (allowRetry) => {
+    audio.play().catch((err) => {
+      if (mySeq !== studioPlaySeq || err?.name === "AbortError" || /interrupted by/i.test(err?.message || "")) return;
+      if (allowRetry) {
+        setTimeout(() => {
+          if (mySeq !== studioPlaySeq) return;
+          const sep = url.includes("?") ? "&" : "?";
+          audio.src = `${url}${sep}_r=${Date.now()}`;
+          audio.load();
+          startPlayback(false);
+        }, 600);
+        return;
+      }
+      appendLog(`Ses çalınamadı: ${err.message}`);
+    });
+  };
+  startPlayback(true);
   updateStudioPlayingUI();
 }
 
@@ -150,8 +163,18 @@ function initStudioGlobalPlayer() {
 
   $("spPlayPause")?.addEventListener("click", () => {
     if (!audio.src) return;
-    if (audio.paused) audio.play().catch(() => {});
-    else audio.pause();
+    if (audio.paused) {
+      if (audio.error || audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+        if (studioPlayingUrl) audio.src = studioPlayingUrl;
+        audio.load();
+      }
+      audio.play().catch((err) => {
+        if (err?.name === "AbortError" || /interrupted by/i.test(err?.message || "")) return;
+        appendLog(`Ses çalınamadı: ${err.message}`);
+      });
+    } else {
+      audio.pause();
+    }
   });
   $("spSeek")?.addEventListener("input", () => {
     if (audio.duration && Number.isFinite(audio.duration)) {
