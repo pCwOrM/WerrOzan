@@ -6,7 +6,7 @@ import {
   playToneHz,
   yue2LyricBudget,
 } from "./werr_koma.js?v=21";
-import { syncPlaybackMeta, syncPlaybackPosition, clearPlaybackMeta } from "./pwa.js?v=67";
+import { syncPlaybackMeta, syncPlaybackPosition, clearPlaybackMeta } from "./pwa.js?v=68";
 
 const $ = (id) => document.getElementById(id);
 let studioPlaySeq = 0;
@@ -87,7 +87,9 @@ function playStudioTrack({ url, title, subtitle = "WerrOzan Stüdyo", cover = ".
   }
 
   audio.pause();
+  audio.preload = "auto";
   audio.src = url;
+  audio.load();
   studioPlayingUrl = url;
   if ($("spTitle")) $("spTitle").textContent = title || "WerrOzan Parça";
   if ($("spMiniTitle")) $("spMiniTitle").textContent = (title || "Çalıyor").slice(0, 24);
@@ -113,25 +115,28 @@ function playStudioTrack({ url, title, subtitle = "WerrOzan Stüdyo", cover = ".
     album: "WerrOzan Stüdyo",
     cover: cover || "./icon-512.png",
     audio,
+    expectPlaying: true,
   });
   const mySeq = ++studioPlaySeq;
-  const startPlayback = (allowRetry) => {
+  const retryDelays = [500, 1400, 2800];
+  const startPlayback = (attempt) => {
     audio.play().catch((err) => {
       if (mySeq !== studioPlaySeq || err?.name === "AbortError" || /interrupted by/i.test(err?.message || "")) return;
-      if (allowRetry) {
+      if (attempt < retryDelays.length) {
         setTimeout(() => {
           if (mySeq !== studioPlaySeq) return;
           const sep = url.includes("?") ? "&" : "?";
+          audio.preload = "auto";
           audio.src = `${url}${sep}_r=${Date.now()}`;
           audio.load();
-          startPlayback(false);
-        }, 600);
+          startPlayback(attempt + 1);
+        }, retryDelays[attempt]);
         return;
       }
       appendLog(`Ses çalınamadı: ${err.message}`);
     });
   };
-  startPlayback(true);
+  startPlayback(0);
   updateStudioPlayingUI();
 }
 

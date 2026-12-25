@@ -1,4 +1,4 @@
-import { syncPlaybackMeta, syncPlaybackPosition, clearPlaybackMeta } from "./pwa.js?v=67";
+import { syncPlaybackMeta, syncPlaybackPosition, clearPlaybackMeta } from "./pwa.js?v=68";
 
 const $ = (id) => document.getElementById(id);
 let kesfetPlaySeq = 0;
@@ -88,6 +88,7 @@ const state = {
   playlistItems: [],
   playlistIds: new Set(),
   playContext: "discover",
+  pendingResume: false,
 };
 
 const audio = $("globalAudio");
@@ -184,7 +185,9 @@ function playSong(item, overrideUrl = null, variantLabel = null, contextOverride
 
   if (state.playingId === item.id && state.playingUrl === targetUrl) {
     if (audio.paused) {
+      state.pendingResume = false;
       if (audio.error || audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+        audio.preload = "auto";
         audio.src = targetUrl;
         audio.load();
       }
@@ -193,6 +196,7 @@ function playSong(item, overrideUrl = null, variantLabel = null, contextOverride
         showStatus(`Ses çalınamadı: ${err.message}`, "warn");
       });
     } else {
+      state.pendingResume = false;
       audio.pause();
     }
     updatePlayingUI();
@@ -201,7 +205,10 @@ function playSong(item, overrideUrl = null, variantLabel = null, contextOverride
 
   // Tek seferde tek parça kilidi: önceki çalıyorsa durur (ended geçişinde MediaSession odağı korunur)
   if (!audio.ended && !audio.paused) audio.pause();
+  state.pendingResume = false;
+  audio.preload = "auto";
   audio.src = targetUrl;
+  audio.load();
   state.playingId = item.id;
   state.playingUrl = targetUrl;
   state.playContext = contextOverride || (state.viewMode === "playlist" ? "playlist" : "discover");
@@ -240,26 +247,33 @@ function playSong(item, overrideUrl = null, variantLabel = null, contextOverride
     audio,
     onPrev: () => playAdjacent(-1),
     onNext: () => playAdjacent(1),
+    expectPlaying: true,
   });
 
   const mySeq = ++kesfetPlaySeq;
-  const startPlayback = (allowRetry) => {
+  const retryDelays = [500, 1400, 2800];
+  const startPlayback = (attempt) => {
     audio.play().catch((err) => {
       if (mySeq !== kesfetPlaySeq || err?.name === "AbortError" || /interrupted by/i.test(err?.message || "")) return;
-      if (allowRetry) {
+      if (attempt < retryDelays.length) {
         setTimeout(() => {
           if (mySeq !== kesfetPlaySeq) return;
           const sep = targetUrl.includes("?") ? "&" : "?";
+          audio.preload = "auto";
           audio.src = `${targetUrl}${sep}_r=${Date.now()}`;
           audio.load();
-          startPlayback(false);
-        }, 600);
+          startPlayback(attempt + 1);
+        }, retryDelays[attempt]);
+        return;
+      }
+      if (document.visibilityState === "hidden") {
+        state.pendingResume = true;
         return;
       }
       showStatus(`Ses çalınamadı: ${err.message}`, "warn");
     });
   };
-  startPlayback(true);
+  startPlayback(0);
   updatePlayingUI();
 }
 
@@ -312,7 +326,7 @@ function findItemById(id) {
   );
 }
 
-async function playAdjacent(step) {
+function playAdjacent(step) {
   if (state.playContext === "playlist" && state.playlistItems.length > 0) {
     const plist = state.playlistItems;
     if (state.shuffle && plist.length > 1) {
@@ -377,28 +391,18 @@ async function playAdjacent(step) {
     const qNorm = state.q.trim();
     const useFullCatalog = state.total > state.items.length;
     if (useFullCatalog) {
-      if (state.shufflePoolQuery !== qNorm || !state.shufflePool.length) {
-        await fetchShufflePool().catch(() => {});
-      }
-      let source = state.shufflePool.length ? state.shufflePool : state.items;
-      let pool = source.filter((x) => x.id !== state.playingId && !state.shuffleVisited.has(x.id));
-      if (!pool.length) {
-        if (state.total > source.length) {
-          await fetchShufflePool().catch(() => {});
-          source = state.shufflePool.length ? state.shufflePool : state.items;
-          pool = source.filter((x) => x.id !== state.playingId && !state.shuffleVisited.has(x.id));
-        }
-        if (!pool.length) {
-          state.shuffleVisited.clear();
-          if (state.playingId) state.shuffleVisited.add(state.playingId);
-          pool = source.filter((x) => x.id !== state.playingId);
+      if (state.shufflePoolQuery === qNorm && state.shufflePool.length) {
+        const pool = state.shufflePool.filter((x) => x.id !== state.playingId && !state.shuffleVisited.has(x.id));
+        if (pool.length) {
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          if (pick) {
+            state.shuffleVisited.add(pick.id);
+            playSong(pick, null, null, "discover");
+            return;
+          }
         }
       }
-      const pick = pool[Math.floor(Math.random() * pool.length)] || source[0];
-      if (pick) {
-        state.shuffleVisited.add(pick.id);
-        playSong(pick, null, null, "discover");
-      }
+      playDiscoverRandomAsync(qNorm);
       return;
     }
 
@@ -418,6 +422,31 @@ async function playAdjacent(step) {
   const idx = state.items.findIndex((x) => x.id === state.playingId);
   const nextIdx = idx < 0 ? 0 : (idx + step + state.items.length) % state.items.length;
   playSong(state.items[nextIdx], null, null, "discover");
+}
+
+async function playDiscoverRandomAsync(qNorm) {
+  if (state.shufflePoolQuery !== qNorm || !state.shufflePool.length) {
+    await fetchShufflePool().catch(() => {});
+  }
+  let source = state.shufflePool.length ? state.shufflePool : state.items;
+  let pool = source.filter((x) => x.id !== state.playingId && !state.shuffleVisited.has(x.id));
+  if (!pool.length) {
+    if (state.total > source.length) {
+      await fetchShufflePool().catch(() => {});
+      source = state.shufflePool.length ? state.shufflePool : state.items;
+      pool = source.filter((x) => x.id !== state.playingId && !state.shuffleVisited.has(x.id));
+    }
+    if (!pool.length) {
+      state.shuffleVisited.clear();
+      if (state.playingId) state.shuffleVisited.add(state.playingId);
+      pool = source.filter((x) => x.id !== state.playingId);
+    }
+  }
+  const pick = pool[Math.floor(Math.random() * pool.length)] || source[0];
+  if (pick) {
+    state.shuffleVisited.add(pick.id);
+    playSong(pick, null, null, "discover");
+  }
 }
 
 async function handleLike(item, btnEl, countEl) {
@@ -1016,17 +1045,31 @@ audio.addEventListener("timeupdate", () => {
 });
 audio.addEventListener("play", updatePlayingUI);
 audio.addEventListener("playing", () => {
+  state.pendingResume = false;
   showStatus("", "");
   updatePlayingUI();
 });
 audio.addEventListener("pause", updatePlayingUI);
 audio.addEventListener("ended", () => playAdjacent(1));
 
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && state.pendingResume && state.playingUrl && audio.paused) {
+    state.pendingResume = false;
+    const sep = state.playingUrl.includes("?") ? "&" : "?";
+    audio.preload = "auto";
+    audio.src = `${state.playingUrl}${sep}_r=${Date.now()}`;
+    audio.load();
+    audio.play().catch(() => {});
+  }
+});
+
 $("spPlayPause").addEventListener("click", () => {
   if (!audio.src) return;
   if (audio.paused) {
+    state.pendingResume = false;
     if (audio.error || audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
       if (state.playingUrl) audio.src = state.playingUrl;
+      audio.preload = "auto";
       audio.load();
     }
     audio.play().catch((err) => {
@@ -1034,6 +1077,7 @@ $("spPlayPause").addEventListener("click", () => {
       showStatus(`Ses çalınamadı: ${err.message}`, "warn");
     });
   } else {
+    state.pendingResume = false;
     audio.pause();
   }
 });
@@ -1050,6 +1094,7 @@ $("spMinimize")?.addEventListener("click", () => setPlayerMinimized(true));
 $("spMiniPill")?.addEventListener("click", () => setPlayerMinimized(false));
 $("spClose").addEventListener("click", () => {
   kesfetPlaySeq += 1;
+  state.pendingResume = false;
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
