@@ -20,8 +20,8 @@ function stopTitleScroll(restoreBase = true) {
 let activePlaybackOpts = null;
 
 export function syncPlaybackMeta(opts) {
-  const { title, artist, album = "WerrOzan", cover, audio, onPrev = null, onNext = null } = opts;
-  activePlaybackOpts = opts;
+  const { title, artist, album = "WerrOzan", cover, audio, onPrev = null, onNext = null, expectPlaying = false } = opts;
+  activePlaybackOpts = { ...opts, expectPlaying: false };
   if (audio && !audio._werrMetaBound) {
     audio._werrMetaBound = true;
     audio.addEventListener("play", () => activePlaybackOpts && syncPlaybackMeta(activePlaybackOpts));
@@ -29,9 +29,10 @@ export function syncPlaybackMeta(opts) {
   }
   const cleanTitle = (title || "WerrOzan Parça").trim();
   const cleanArtist = (artist || "WerrOzan Stüdyo").trim();
+  const isPlayingNow = Boolean(expectPlaying || (audio && !audio.paused));
 
   // Dynamic scrolling document.title while playing
-  if (audio && !audio.paused) {
+  if (isPlayingNow) {
     const full = `▶ ${cleanTitle} · ${cleanArtist} — WerrOzan   |   `;
     if (titleScrollText !== full) {
       stopTitleScroll(false);
@@ -71,7 +72,7 @@ export function syncPlaybackMeta(opts) {
           { src: artSrc, sizes: "512x512", type: artType },
         ],
       });
-      navigator.mediaSession.playbackState = audio && !audio.paused ? "playing" : "paused";
+      navigator.mediaSession.playbackState = isPlayingNow ? "playing" : "paused";
       navigator.mediaSession.setActionHandler("play", () => audio?.play().catch(() => {}));
       navigator.mediaSession.setActionHandler("pause", () => audio?.pause());
       navigator.mediaSession.setActionHandler("stop", () => {
